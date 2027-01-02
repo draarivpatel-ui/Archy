@@ -9,6 +9,8 @@ still deleted, and one that exists outside PATH is refused with that reason.
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -115,3 +117,111 @@ def test_a_file_a_run_all_pattern_answers_for_is_not_refused(parent: Path):
     result = CliRunner().invoke(main, ["affected", "proj", "other.py", "--json"])
     assert result.exit_code == 0, result.output
     assert json.loads(result.output)["run_all"] is True
+
+
+def _registry_file(proj: Path) -> None:
+    (proj / "pkg" / "registry.py").write_text("x = 1\n", encoding="utf-8")
+
+
+def test_a_root_relative_typo_is_hinted_without_adopting_another_file(parent: Path):
+    _registry_file(parent / "proj")
+
+    _, payload = _affected_json("proj", "proj/pkg/registy.py")
+
+    assert payload["deleted"] == []
+    assert payload["unresolved"] == ["proj/proj/pkg/registy.py"]
+    assert payload["unresolved_hints"] == [
+        {"did_you_mean": ["proj/pkg/registry.py"], "ref": "proj/proj/pkg/registy.py"}
+    ]
+    assert payload["impacted_tests"] == []
+
+
+def test_retried_hints_keep_the_input_order(parent: Path):
+    _registry_file(parent / "proj")
+
+    _, payload = _affected_json("proj", "proj/pkg/registy.py", "pkg/registr.py")
+
+    assert [h["ref"] for h in payload["unresolved_hints"]] == [
+        "proj/proj/pkg/registy.py",
+        "proj/pkg/registr.py",
+    ]
+
+
+def test_a_dotdot_typo_is_hinted_without_adopting_another_file(
+    parent: Path, monkeypatch: pytest.MonkeyPatch
+):
+    _registry_file(parent / "proj")
+    monkeypatch.chdir(parent / "proj" / "pkg")
+
+    result = CliRunner().invoke(main, ["affected", "..", "../pkg/registy.py", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["deleted"] == []
+    assert payload["unresolved"] == ["../../pkg/registy.py"]
+    assert payload["unresolved_hints"] == [
+        {"did_you_mean": ["../pkg/registry.py"], "ref": "../../pkg/registy.py"}
+    ]
+    assert payload["impacted_tests"] == []
+
+
+def _commit_all(repo: Path) -> None:
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "one"],
+        cwd=repo,
+        check=True,
+    )
+
+
+@pytest.mark.parametrize("staged", [False, True])
+def test_a_git_deleted_file_is_not_reclassified_by_a_retried_spelling(parent: Path, staged: bool):
+    proj = parent / "proj"
+    _registry_file(proj)
+    gone = proj / "pkg" / "registy.py"
+    gone.write_text("x = 2\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=parent, check=True)
+    _commit_all(parent)
+    if staged:
+        subprocess.run(["git", "rm", "-q", "proj/pkg/registy.py"], cwd=parent, check=True)
+    else:
+        gone.unlink()
+
+    _, correct = _affected_json("proj", "pkg/registy.py")
+    _, rooted = _affected_json("proj", "proj/pkg/registy.py")
+
+    assert correct["deleted"] == []
+    assert correct["unresolved"] == ["proj/pkg/registy.py"]
+    assert correct["unresolved_hints"] == [
+        {"did_you_mean": ["proj/pkg/registry.py"], "ref": "proj/pkg/registy.py"}
+    ]
+    assert rooted["deleted"] == ["proj/proj/pkg/registy.py"]
+    assert rooted["unresolved"] == []
+    assert rooted["unresolved_hints"] == []
+
+
+def test_a_git_deleted_file_is_not_reclassified_toward_a_mirrored_folder(
+    parent: Path, monkeypatch: pytest.MonkeyPatch
+):
+    proj = parent / "proj"
+    gone_dir = proj / "pkg" / "sub"
+    gone_dir.mkdir()
+    mirror_dir = proj / "tests" / "pkg" / "sub"
+    mirror_dir.mkdir(parents=True)
+    (gone_dir / "__init__.py").write_text("", encoding="utf-8")
+    (gone_dir / "modem.py").write_text("x = 2\n", encoding="utf-8")
+    for folder in (proj / "tests" / "pkg", mirror_dir):
+        (folder / "__init__.py").write_text("", encoding="utf-8")
+    (mirror_dir / "model.py").write_text("x = 1\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q"], cwd=parent, check=True)
+    _commit_all(parent)
+    shutil.rmtree(gone_dir)
+    monkeypatch.chdir(proj / "tests")
+
+    result = CliRunner().invoke(main, ["affected", "..", "pkg/sub/modem.py", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.output)
+    assert payload["deleted"] == ["../pkg/sub/modem.py"]
+    assert payload["unresolved"] == []
+    assert payload["unresolved_hints"] == []

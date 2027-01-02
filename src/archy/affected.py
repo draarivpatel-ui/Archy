@@ -31,6 +31,8 @@ import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from archy.disk_names import on_disk
+from archy.gitcmd import run_git_text
+from archy.gitlog import resolve_repo_root
 from archy.graph_hints import hint_unresolved, suggest_modules
 from archy.graph_models import UnresolvedHint
 from archy.impact import (
@@ -312,7 +314,15 @@ def _reclassify_typos(
     """
     # No `base`: each ref already holds PATH, and is read from the working directory
     # as `_resolve_files` read it. Joining `project_root` again doubled PATH (#1952).
-    hints = hint_unresolved(graph, [*unresolved, *deleted])
+    refs = [*unresolved, *deleted]
+    repo = resolve_repo_root(project_root) if refs else None
+    by_ref = {h.ref: h for h in hint_unresolved(graph, refs)}
+    for ref in refs:
+        if ref in by_ref or on_disk(Path(ref)):
+            continue
+        if hint := _retried_file_hint(graph, ref, project_root, repo):
+            by_ref[ref] = hint
+    hints = tuple(by_ref[ref] for ref in dict.fromkeys(refs) if ref in by_ref)
     near = {h.ref for h in hints}
     typos = [d for d in deleted if d in near]
     return (
@@ -320,6 +330,41 @@ def _reclassify_typos(
         [*unresolved, *typos],
         hints,
     )
+
+
+def _retried_file_hint(
+    graph: nx.DiGraph, ref: str, project_root: Path, repo: Path | None
+) -> UnresolvedHint | None:
+    """A hint for `ref` read from the git root or cwd, never adopting that file."""
+    if not ref.endswith(".py"):
+        return None
+    try:
+        typed = Path(os.path.relpath(ref, project_root))
+    except ValueError:
+        return None
+    project = project_root.resolve()
+    if repo is not None and _git_tracks(Path(os.path.realpath(ref)), repo):
+        return None
+    bases = [Path.cwd()] if repo is None else [repo, Path.cwd()]
+    for base in dict.fromkeys(bases):
+        candidate = base / typed
+        real = Path(os.path.realpath(candidate))
+        if not real.is_relative_to(project):
+            continue
+        if repo is not None and not on_disk(real) and _git_tracks(real, repo):
+            continue
+        if found := hint_unresolved(graph, [str(typed)], base=base):
+            return UnresolvedHint(ref=ref, did_you_mean=found[0].did_you_mean)
+    return None
+
+
+def _git_tracks(path: Path, repo: Path) -> bool:
+    """Whether HEAD still has `path`, so git can know it as deleted."""
+    try:
+        rel = path.relative_to(repo.resolve()).as_posix()
+    except ValueError:
+        return False
+    return run_git_text(repo, "cat-file", "-e", f"HEAD:{rel}", check=False).returncode == 0
 
 
 def _split_tests(graph: nx.DiGraph, impacted: set[str], is_test) -> tuple[set[str], set[str]]:
