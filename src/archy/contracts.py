@@ -9,7 +9,7 @@ nests the result under `CheckPayload.contracts`) to consume.
 
 Config resolution order:
   1. Explicit `config_filename` argument (any file import-linter reads).
-  2. A `[importlinter]` section in `setup.cfg`, else `.importlinter`, else
+  2. A `[importlinter]` section in `setup.cfg` or `.importlinter`, else
      `[tool.importlinter]` in `pyproject.toml`, else `importlinter.toml` (read by
      import-linter 2.18 and later), in the project root (#1227, #1584, #1792): the
      canonical contracts config.
@@ -202,7 +202,7 @@ def run_contracts(
 
     Config resolution: `config_filename` (if given) wins; otherwise prefers
     import-linter's own config in `project_dir` (a `[importlinter]` section of
-    `setup.cfg`, then `.importlinter`, then `[tool.importlinter]` in
+    `setup.cfg` or `.importlinter`, then `[tool.importlinter]` in
     `pyproject.toml`, then `importlinter.toml`, #1227, #1584, #1792);
     otherwise falls back to translating
     `archy_config` (else `project_dir/archy.yaml`) into Forbidden contracts.
@@ -274,17 +274,23 @@ def _discovered_config(project_dir: Path) -> Path | None:
     """The first file in `project_dir` that carries import-linter contracts.
 
     `lint-imports` reads `setup.cfg`, `.importlinter`, `pyproject.toml` and, from
-    import-linter 2.18, `importlinter.toml`, in that order. A `setup.cfg` or
-    `pyproject.toml` only counts when it holds the import-linter section, since most
-    projects have those files for other tools (#1227), and an `importlinter.toml`
-    when it holds that section or names a root package at its top level (#1792).
+    import-linter 2.18, `importlinter.toml`, in that order. A file that parses only
+    counts when it holds the import-linter section, since most projects have
+    `setup.cfg` or `pyproject.toml` for other tools (#1227). A `.importlinter`
+    without that section is passed over for a later import-linter config, but is
+    still read and refused when none exists, even beside `archy.yaml`. A broken
+    `.importlinter` still stops the search, so import-linter itself reports it.
+    An `importlinter.toml` counts when it holds that section or names a root package
+    at its top level (#1792).
     """
     setup_cfg = project_dir / "setup.cfg"
     if _is_config_file(setup_cfg, project_dir) and _cfg_has_section(setup_cfg):
         return setup_cfg
     candidate = project_dir / ".importlinter"
     if _is_config_file(candidate, project_dir):
-        return candidate
+        if _cfg_has_section(candidate, error_is_config=True):
+            return candidate
+        return _discovered_toml(project_dir) or candidate
     return _discovered_toml(project_dir)
 
 
@@ -347,12 +353,14 @@ def _is_config_file(path: Path, project_dir: Path) -> bool:
     return True
 
 
-def _cfg_has_section(path: Path) -> bool:
+def _cfg_has_section(path: Path, *, error_is_config: bool = False) -> bool:
+    """Whether an INI file holds import-linter's section. `error_is_config` makes
+    a read or parse error count as a config file, so import-linter reports it."""
     parser = configparser.ConfigParser()
     try:
-        parser.read(path, encoding="utf-8")
-    except (configparser.Error, UnicodeDecodeError):
-        return False
+        parser.read_string(path.read_text(encoding="utf-8"))
+    except (OSError, configparser.Error, UnicodeDecodeError):
+        return error_is_config
     return "importlinter" in parser.sections()
 
 
