@@ -130,8 +130,9 @@ def impact(path: Path, files: tuple[Path, ...], fmt: str, max_chains: int) -> No
         "with any FILES passed as positional arguments (both sources combine; "
         "they are not alternatives). Pairs with "
         "`git diff --name-only | archy affected --stdin`. Relative paths are "
-        "tried under PATH first, then at its git work-tree root if missing "
-        "(kept only if that file exists inside PATH). "
+        "tried under PATH first, then at its git work-tree root and the current "
+        "directory if missing; the spelling with the fewest missing folders inside "
+        "PATH is kept, and the PATH spelling wins a tie, even for a deleted file. "
         "Use `git diff --relative --name-only` from PATH for project-relative paths."
     ),
 )

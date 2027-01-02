@@ -209,12 +209,12 @@ def test_resolve_changed_paths_accepts_git_root_paths_from_subdirectory(
     assert result["deleted"] == []
 
     _git(repo, "rm", "-f", str(changed))
-    assert resolve_changed_paths(project, [changed]) == [project / changed]
+    assert resolve_changed_paths(project, [changed]) == [repo / changed]
     deleted = run_affected(project, files=[changed], depth=5, test_filter=None).model_dump(
         mode="json"
     )
     assert deleted["impacted_tests"] == []
-    assert deleted["deleted"] == [str(project / changed)]
+    assert deleted["deleted"] == [str(repo / changed)]
 
 
 def test_resolve_changed_paths_keeps_deleted_project_file_with_root_namesake(tmp_path: Path):

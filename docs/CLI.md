@@ -163,12 +163,19 @@ In a uv workspace (`[tool.uv.workspace]` in the root `pyproject.toml`), `affecte
 
 `--quiet --print0` ends each output path with a NUL byte, so `xargs -0` keeps a path containing spaces together. Avoid piping quiet output directly to `xargs pytest` or `xargs -0 pytest`. With no selected paths, GNU `xargs` can invoke `pytest` with no arguments, which runs the whole suite. The temporary file preserves the NUL bytes and lets the block check for an empty selection before invoking `xargs`. On an empty selection the block runs no test and exits 0, which is not a passing test run. `--quiet` may write nothing to stderr there (a changed module that no test imports), so run without `--quiet` to see why. With no changed files at all, `archy affected` exits 2 and so does the block.
 
-Relative changed paths are tried under `PATH` first. If missing there and `PATH`
-is inside a git work tree, archy retries at the git root and uses the file if it
-exists there and lies inside `PATH`. This accepts git-root-relative paths such as `services/api/pkg/a.py`
-with `archy affected services/api --stdin`. Then the current directory is tried the same way, so a path tab-completed from a parent of `PATH` (`archy affected proj proj/pkg/m.py`) works. A file typed as an argument that exists relative to the current directory but outside `PATH` is refused with that reason (exit 2), not called deleted, unless an `affected.run_all_when_changed` pattern in `archy.yaml` matches it (a root lockfile, say); paths piped on stdin are exempt. Without git or outside a work tree,
-paths stay relative to `PATH`. Alternatively, run `git diff --relative --name-only
-HEAD` from `PATH` to produce project-relative paths. `archy impact` and MCP
+Relative changed paths are tried under `PATH` first. If missing there, archy
+retries at the git root when `PATH` is inside a work tree, then at the current
+directory. When several missing spellings lie inside `PATH`, the one with the
+fewest missing folders is used, and the `PATH`-relative spelling wins a tie.
+This accepts git-root-relative paths such as `services/api/pkg/a.py` with
+`archy affected services/api --stdin`, and a path tab-completed from a parent
+of `PATH` (`archy affected proj proj/pkg/m.py`) works. A file typed as an
+argument that exists relative to the current directory but outside `PATH` is
+refused with that reason (exit 2), not called deleted, unless an
+`affected.run_all_when_changed` pattern in `archy.yaml` matches it (a root
+lockfile, say); paths piped on stdin are exempt. Without git or outside a work
+tree, the current-directory retry still applies. To get PATH-relative paths,
+run `git diff --relative --name-only HEAD` from `PATH`. `archy impact` and MCP
 `archy_impact` resolve their changed files the same way.
 
 The tests to run include a changed test file itself, and a changed `conftest.py` selects the test files in its directory and below. A `conftest.py` archy does not scan (for example a root one in a `src/` layout) is reported as unresolved and selects nothing. When a changed `conftest.py` applies to every test file, the output says so (`whole_suite_reason` in `--json` and MCP, a `#` line on stderr with `--quiet`). A selection holding only changed files not named `test_*.py` or `*_test.py` (a helper under `tests/`) carries the same `empty_caveat` as an empty one.

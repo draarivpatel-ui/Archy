@@ -116,8 +116,9 @@ def _candidates(file: Path, project_root: Path, repo: Path | None) -> list[Path]
     """`file`, and for a missing one the same relative path at the git work-tree root.
 
     `git diff --name-only` prints root-relative paths. `resolve_changed_paths`
-    re-anchors them only when they exist inside PATH, which leaves out a deleted
-    file and the root lockfile of a project in a subdirectory.
+    re-anchors one that lies inside PATH, even a deleted one. This second
+    spelling covers one outside PATH, such as the root lockfile of a project in
+    a subdirectory.
     """
     if repo is None or file.exists():
         return [file]

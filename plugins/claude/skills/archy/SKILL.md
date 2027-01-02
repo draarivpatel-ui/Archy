@@ -142,10 +142,14 @@ Use this instead of the default `mode="blast"` when the question is "given this 
 
 Changed paths (CLI arguments/`--stdin` and MCP `files`) are relative to the
 project `path` first. A missing relative path is retried at the git work-tree
-root, if available, then the server's working directory, and used if it exists there and lies inside `path`. A named file that exists in the working directory but outside `path` is refused, unless an `affected.run_all_when_changed` pattern matches it. Thus git-root-relative paths
-also work when `path` is a subdirectory such as `services/api`. Absolute paths
-are unchanged; without git or outside a work tree, resolution stays relative to
-`path`. To generate project-relative paths instead, run
+root, if available, then the server's working directory. When several missing
+spellings lie inside `path`, the one with the fewest missing folders is used,
+and the `path`-relative spelling wins a tie. A named file that exists in the
+working directory but outside `path` is refused, unless an
+`affected.run_all_when_changed` pattern matches it. Thus git-root-relative
+paths also work when `path` is a subdirectory such as `services/api`. Absolute
+paths are unchanged; without git or outside a work tree, the working-directory
+retry still applies. To generate project-relative paths instead, run
 `git diff --relative --name-only HEAD` from the project directory.
 
 For positional context (where blocks are dense, where back-edges sit, where layer leakage shows up), reach for the Design Structure Matrix:

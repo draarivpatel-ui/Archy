@@ -226,10 +226,14 @@ def resolve_changed_paths(path: Path, files: list[Path]) -> list[Path]:
 
     Existing project-relative paths take precedence. Then a git-root candidate,
     then one relative to the current directory (what a shell tab-completes, #1198).
-    Each is used only if it exists and lies inside PATH, so a deleted project
-    file is never matched to a namesake elsewhere in the repository. Absolute
-    paths and paths missing from every root keep their original resolution,
-    including when git is unavailable or PATH is outside a work tree.
+    An existing candidate is used only when it lies inside PATH, so a deleted
+    project file is never matched to a namesake elsewhere in the repository.
+    When none exists, the missing spellings inside PATH compete by how many of
+    their parent directories are missing, and the PATH-relative spelling wins a
+    tie (#2290). This keeps a PATH-relative deleted file anchored correctly while
+    still joining a git-root or current-directory spelling only once. Absolute
+    paths and paths outside PATH keep their original resolution, including when
+    git is unavailable or PATH is outside a work tree.
     """
     resolved = [path / f for f in files]
     missing = [i for i, f in enumerate(files) if not f.is_absolute() and not on_disk(resolved[i])]
@@ -238,9 +242,15 @@ def resolve_changed_paths(path: Path, files: list[Path]) -> list[Path]:
     project = path.resolve()
     roots = _fallback_roots(path)
     for i in missing:
-        found = _first_inside(project, [root / files[i] for root in roots])
+        candidates = [root / files[i] for root in roots]
+        found = _first_inside(project, candidates)
         if found is not None:
             resolved[i] = found
+            continue
+        typed = project / files[i]
+        intended = _best_missing_inside(project, typed, candidates)
+        if intended != typed:
+            resolved[i] = files[i] if intended == Path.cwd() / files[i] else intended
     return resolved
 
 
@@ -258,6 +268,12 @@ def _first_inside(project: Path, candidates: list[Path]) -> Path | None:
         if on_disk(candidate) and candidate.resolve().is_relative_to(project):
             return candidate
     return None
+
+
+def _best_missing_inside(project: Path, typed: Path, candidates: list[Path]) -> Path:
+    """The spelling of a missing file with the fewest missing folders; PATH wins a tie."""
+    inside = [c for c in [typed, *candidates] if Path(os.path.realpath(c)).is_relative_to(project)]
+    return min(inside, key=lambda c: sum(not on_disk(p) for p in c.parents)) if inside else typed
 
 
 def refuse_files_outside(path: Path, files: list[Path]) -> None:
