@@ -109,6 +109,50 @@ def test_setup_cfg_contract_wins_over_dot_importlinter(tmp_path: Path):
     assert explicit.verified
 
 
+def test_dot_importlinter_without_the_section_falls_through_to_pyproject(tmp_path: Path):
+    """#2147: import-linter passes over the file, so the next config is evaluated."""
+    project = _project(tmp_path)
+    (project / ".importlinter").write_text("[other]\nfoo = 1\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text(_PYPROJECT, encoding="utf-8")
+    result = run_contracts(project)
+    assert [c.name for c in result.contracts] == ["no a from b"]
+    assert result.broken == 1
+    assert result.source == str(project / "pyproject.toml")
+
+
+def test_dot_importlinter_without_the_section_and_no_later_file_is_a_refusal(tmp_path: Path):
+    project = _project(tmp_path)
+    (project / ".importlinter").write_text("[other]\nfoo = 1\n", encoding="utf-8")
+    with pytest.raises(ContractsConfigError, match="no contracts config found"):
+        run_contracts(project)
+
+
+@pytest.mark.filterwarnings("ignore:deriving transitive contracts")
+def test_dot_importlinter_without_the_section_does_not_hide_archy_yaml(tmp_path: Path):
+    project = _project(tmp_path)
+    (project / ".importlinter").write_text("[other]\nfoo = 1\n", encoding="utf-8")
+    (project / "archy.yaml").write_text(_ARCHY_YAML, encoding="utf-8")
+    result = run_contracts(project)
+    assert [c.name for c in result.contracts] == ["hi layer must not reach lo layer"]
+
+
+def test_an_empty_dot_importlinter_section_is_still_a_refusal(tmp_path: Path):
+    """An empty section is present, unlike a missing one: import-linter stops on it."""
+    project = _project(tmp_path)
+    (project / ".importlinter").write_text("[importlinter]\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text(_PYPROJECT, encoding="utf-8")
+    with pytest.raises(ContractsConfigError, match="set `root_package` or `root_packages`"):
+        run_contracts(project)
+
+
+def test_a_broken_dot_importlinter_is_not_passed_over(tmp_path: Path):
+    project = _project(tmp_path)
+    (project / ".importlinter").write_text("not an INI file\n", encoding="utf-8")
+    (project / "pyproject.toml").write_text(_PYPROJECT, encoding="utf-8")
+    with pytest.raises(ContractsConfigError, match="File contains no section headers"):
+        run_contracts(project)
+
+
 def test_setup_cfg_without_contracts_falls_through_to_dot_importlinter(tmp_path: Path):
     project = _project(tmp_path)
     (project / "setup.cfg").write_text("[metadata]\nname = pkg\n", encoding="utf-8")

@@ -230,9 +230,17 @@ def test_mcp_and_brief_report_the_contracts_error(project: _Project) -> None:
     ).model_dump()
     for payload in (cli_brief, mcp_brief):
         assert payload["conventions"] is not None
-    for section in (contracts, cli_brief["contracts"], mcp_brief["contracts"]):
+    sections = (contracts, cli_brief["contracts"], mcp_brief["contracts"])
+    for section in sections:
         assert section["available"] is True
-        assert section["error"]
+    assert contracts["error"]
+    if project.name in {"no-section", "toml"}:
+        # These copied files have no [importlinter] INI section, so brief checks archy.yaml.
+        assert cli_brief["contracts"]["error"] is None
+        assert mcp_brief["contracts"]["error"] is None
+    else:
+        assert cli_brief["contracts"]["error"]
+        assert mcp_brief["contracts"]["error"]
 
 
 @pytest.mark.parametrize(
