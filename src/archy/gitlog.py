@@ -117,12 +117,13 @@ class InvalidSinceError(ArgumentRefusal):
     instead of collapsing into an empty result set.
     """
 
-    def __init__(self, value: str) -> None:
+    def __init__(self, value: str, *, shallow: bool = False) -> None:
         self.value = value
+        shallow_hint = " (a shallow clone may not have it)" if shallow else ""
         super().__init__(
             "--since",
             "invalid ",
-            f" value {value!r}: not a git ref and not a date git understands",
+            f" value {value!r}: not a git ref and not a date git understands{shallow_hint}",
         )
 
 
@@ -382,7 +383,7 @@ def resolve_since_log_args(repo_root: Path, since: str) -> tuple[str, ...]:
     if _resolves_to_commit(repo_root, since):
         return (f"{since}..HEAD",)
     if not _is_date_like(since):
-        raise InvalidSinceError(since)
+        raise InvalidSinceError(since, shallow=is_shallow_history(repo_root))
 
     max_age = _since_max_age(repo_root, since)
     if _is_unparsed_now(max_age, since):

@@ -156,6 +156,34 @@ def test_since_refusal_message_and_status(tmp_path: Path, command: list[str], fm
     assert valid.exit_code == 0, valid.output
 
 
+@pytest.mark.parametrize("command", [["hotspots"], ["coupling"]])
+def test_a_missing_since_ref_in_a_shallow_clone_carries_the_shallow_hint(
+    tmp_path: Path, command: list[str]
+):
+    full = tmp_path / "full"
+    full.mkdir()
+    init_git_repo(full)
+    (full / "m.py").write_text("def f(x):\n    return x if x else 1\n", encoding="utf-8")
+    git(full, "add", ".")
+    git(full, "commit", "-qm", "one")
+    (full / "m.py").write_text("def f(x):\n    return x if x else 2\n", encoding="utf-8")
+    git(full, "commit", "-qam", "two")
+    shallow = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", full.resolve().as_uri(), str(shallow))
+
+    result = CliRunner().invoke(main, [*command, str(shallow), "--since", "HEAD~1"])
+
+    assert result.exit_code == 2
+    assert result.output == (
+        "Error: invalid --since value 'HEAD~1': not a git ref and not a date git understands"
+        " (a shallow clone may not have it)\n"
+    )
+
+    mistyped = CliRunner().invoke(main, [*command, str(full), "--since", "no-such-ref"])
+    assert mistyped.exit_code == 2
+    assert "a shallow clone may not have it" not in mistyped.output
+
+
 @pytest.mark.parametrize(
     "command",
     [["hotspots"], ["coupling"], ["what-to-refactor-next"]],
