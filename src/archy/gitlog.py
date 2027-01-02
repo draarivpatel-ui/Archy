@@ -226,10 +226,13 @@ def resolve_changed_paths(path: Path, files: list[Path]) -> list[Path]:
 
     Existing project-relative paths take precedence. Then a git-root candidate,
     then one relative to the current directory (what a shell tab-completes, #1198).
-    Each is used only if it exists and lies inside PATH, so a deleted project
-    file is never matched to a namesake elsewhere in the repository. Absolute
-    paths and paths missing from every root keep their original resolution,
-    including when git is unavailable or PATH is outside a work tree.
+    An existing candidate is used only when it lies inside PATH, so a deleted
+    project file is never matched to a namesake elsewhere in the repository.
+    When none exists, a candidate whose resolved path still lies inside PATH is
+    the one the caller meant: joining PATH to it again would double the leading
+    directories and hide the near-miss hint (#2290). Absolute paths and paths
+    outside PATH keep their original resolution, including when git is
+    unavailable or PATH is outside a work tree.
     """
     resolved = [path / f for f in files]
     missing = [i for i, f in enumerate(files) if not f.is_absolute() and not on_disk(resolved[i])]
@@ -238,9 +241,16 @@ def resolve_changed_paths(path: Path, files: list[Path]) -> list[Path]:
     project = path.resolve()
     roots = _fallback_roots(path)
     for i in missing:
-        found = _first_inside(project, [root / files[i] for root in roots])
+        candidates = [root / files[i] for root in roots]
+        found = _first_inside(project, candidates)
         if found is not None:
             resolved[i] = found
+            continue
+        intended = _best_missing_inside(project, candidates)
+        if intended is not None:
+            if _same_spelling(intended, project / files[i]):
+                continue
+            resolved[i] = files[i] if _same_spelling(intended, Path.cwd() / files[i]) else intended
     return resolved
 
 
@@ -258,6 +268,29 @@ def _first_inside(project: Path, candidates: list[Path]) -> Path | None:
         if on_disk(candidate) and candidate.resolve().is_relative_to(project):
             return candidate
     return None
+
+
+def _same_spelling(one: Path, other: Path) -> bool:
+    """Whether two paths are the same spelling after `.` and `..` collapse."""
+    return os.path.normcase(os.path.normpath(one)) == os.path.normcase(os.path.normpath(other))
+
+
+def _best_missing_inside(project: Path, candidates: list[Path]) -> Path | None:
+    """The missing candidate inside `project` whose directory is still there.
+
+    A mistyped file and a deleted one usually sit in a directory that is still
+    there. The doubled PATH spelling does not, so the existing parent breaks the
+    tie when the same name reads as inside PATH from two roots (#2290). What is
+    left keeps the order used for existing files.
+    """
+    inside = [
+        candidate
+        for candidate in candidates
+        if not on_disk(candidate) and Path(os.path.realpath(candidate)).is_relative_to(project)
+    ]
+    if not inside:
+        return None
+    return next((candidate for candidate in inside if on_disk(candidate.parent)), inside[0])
 
 
 def refuse_files_outside(path: Path, files: list[Path]) -> None:
