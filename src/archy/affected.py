@@ -31,6 +31,8 @@ import networkx as nx
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
 from archy.disk_names import on_disk
+from archy.gitcmd import run_git_text
+from archy.gitlog import _nfc, resolve_repo_root
 from archy.graph_hints import hint_unresolved, suggest_modules
 from archy.graph_models import UnresolvedHint
 from archy.impact import (
@@ -312,7 +314,11 @@ def _reclassify_typos(
     """
     # No `base`: each ref already holds PATH, and is read from the working directory
     # as `_resolve_files` read it. Joining `project_root` again doubled PATH (#1952).
-    hints = hint_unresolved(graph, [*unresolved, *deleted])
+    refs = [*unresolved, *deleted]
+    repo = resolve_repo_root(project_root) if refs else None
+    by_ref = {h.ref: h for h in hint_unresolved(graph, refs)}
+    by_ref |= _retried_file_hints(graph, [r for r in refs if r not in by_ref], project_root, repo)
+    hints = tuple(by_ref[ref] for ref in dict.fromkeys(refs) if ref in by_ref)
     near = {h.ref for h in hints}
     typos = [d for d in deleted if d in near]
     return (
@@ -320,6 +326,49 @@ def _reclassify_typos(
         [*unresolved, *typos],
         hints,
     )
+
+
+def _retried_file_hints(
+    graph: nx.DiGraph, refs: list[str], project_root: Path, repo: Path | None
+) -> dict[str, UnresolvedHint]:
+    """Hints for `refs` read from the git root or cwd, never adopting a file."""
+    typed = {}
+    for ref in refs:
+        if not ref.endswith(".py") or on_disk(Path(ref)):
+            continue
+        try:
+            typed[ref] = (os.path.relpath(ref, project_root), Path(os.path.realpath(ref)))
+        except ValueError:
+            continue
+    project = project_root.resolve()
+    attempts: list[tuple[str, Path, Path, UnresolvedHint]] = []
+    seen = {ref: {original} for ref, (_, original) in typed.items()}
+    for base in dict.fromkeys([repo, Path.cwd()] if repo else [Path.cwd()]):
+        retried = []
+        for ref, (spelling, original) in typed.items():
+            real = Path(os.path.realpath(base / spelling))
+            if real not in seen[ref] and real.is_relative_to(project):
+                seen[ref].add(real)
+                retried.append((ref, spelling, original, real))
+        hints = {h.ref: h for h in hint_unresolved(graph, [r[1] for r in retried], base=base)}
+        for ref, spelling, original, real in retried:
+            if hint := hints.get(spelling):
+                attempts.append((ref, original, real, hint))
+    tracked: set[str] = set()
+    if repo is not None and attempts:
+        proc = run_git_text(repo, "ls-tree", "-r", "-t", "-z", "--name-only", "HEAD", check=False)
+        if proc.returncode == 0:
+            tracked = {_nfc(str(repo.resolve() / name)) for name in proc.stdout.split("\0") if name}
+    found: dict[str, UnresolvedHint] = {}
+    for ref, original, real, hint in attempts:
+        if (
+            ref in found
+            or _nfc(str(original)) in tracked
+            or (not on_disk(real) and _nfc(str(real)) in tracked)
+        ):
+            continue
+        found[ref] = UnresolvedHint(ref=ref, did_you_mean=hint.did_you_mean)
+    return found
 
 
 def _split_tests(graph: nx.DiGraph, impacted: set[str], is_test) -> tuple[set[str], set[str]]:
